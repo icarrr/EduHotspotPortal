@@ -142,7 +142,9 @@ route(['get'], 'auth.logout', '/auth/logout', loginRequired, (req, res) => {
 });
 
 // ---------- dashboard ----------
-route(['get'], 'main.dashboard', '/', loginRequired, async (req, res) => {
+// Visitors without a session get the public landing page instead of a bare redirect to login.
+const landingOrNext = (req, res, next) => (req.user ? next() : res.render('landing.html'));
+route(['get'], 'main.dashboard', '/', landingOrNext, async (req, res) => {
   const data = await withMikrotik(async (mt) => {
     if (!(await mt.connect())) return { mikrotik_connected: false, active_sessions: [] };
     const [users, active, hosts] = [await mt.getHotspotUsers(), await mt.getActiveSessions(), await mt.getHosts()];

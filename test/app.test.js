@@ -105,8 +105,26 @@ test('every template renders with router-shaped data', async () => {
   assert.match(results, /value="\[\{&quot;username&quot;:&quot;a&#92;&quot;b/); // JSON is HTML-escaped inside the attribute
 });
 
+test('anonymous visitors to / get the public landing page', async () => {
+  const res = await req('/');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /Edu Hotspot Portal/);
+  assert.match(html, /href="\/auth\/login"/);
+  assert.match(html, /logo/);
+  assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/static\/img\/logo-mark\.svg"/);
+});
+
+test('logo assets are served as SVG', async () => {
+  for (const f of ['logo.svg', 'logo-mark.svg']) {
+    const res = await req(`/static/img/${f}`);
+    assert.equal(res.status, 200, f);
+    assert.match(res.headers.get('content-type'), /image\/svg\+xml/, f);
+  }
+});
+
 test('anonymous users are redirected to login', async () => {
-  for (const p of ['/', '/users/', '/settings/', '/users/audit-logs']) {
+  for (const p of ['/users/', '/settings/', '/users/audit-logs']) {
     const res = await req(p);
     assert.equal(res.status, 302, p);
     assert.equal(res.headers.get('location'), '/auth/login');
@@ -116,7 +134,11 @@ test('anonymous users are redirected to login', async () => {
 test('login page renders', async () => {
   const res = await req('/auth/login');
   assert.equal(res.status, 200);
-  assert.match(await res.text(), /name="password"/);
+  const html = await res.text();
+  assert.match(html, /name="password"/);
+  assert.match(html, /logo/);
+  assert.match(html, /alt="Edu Hotspot Portal"/);
+  assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/static\/img\/logo-mark\.svg"/);
 });
 
 test('admin logs in, sees dashboard without router, settings and audit logs', async () => {
@@ -128,6 +150,7 @@ test('admin logs in, sees dashboard without router, settings and audit logs', as
   const html = await dash.text();
   assert.match(html, /Login successful/);
   assert.match(html, /Audit Logs/); // admin-only sidebar entry
+  assert.doesNotMatch(html, /Fitur Utama/); // dashboard, not the landing page
   for (const p of ['/settings/', '/users/audit-logs', '/users/operators', '/users/', '/users/online', '/settings/expiration-settings', '/users/import']) {
     const r = await req(p, { headers: { cookie } });
     assert.equal(r.status, 200, p);

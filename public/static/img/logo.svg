@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" role="img" aria-label="Edu Hotspot Portal">
+  <title>Edu Hotspot Portal</title>
+  <rect width="64" height="64" rx="14" fill="#206bc4"/>
+  <g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round">
+    <path d="M25.6 27.6a9 9 0 0 1 12.8 0"/>
+    <path d="M20 22a17 17 0 0 1 24 0"/>
+    <path d="M14.3 16.3a25 25 0 0 1 35.4 0"/>
+  </g>
+  <g fill="#fff">
+    <path d="M32 33 51 41 32 49 13 41Z"/>
+    <path d="M21 45v6.5Q32 58 43 51.5V45l-11 4.6Z"/>
+  </g>
+  <path d="M51 41v9" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+  <!-- Blue wordmark: meant for light backgrounds; on dark ones use logo-mark.svg + white HTML text. -->
+  <g fill="#206bc4" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif">
+    <text x="78" y="36" font-size="30" font-weight="800" letter-spacing="1">EHP</text>
+    <text x="79" y="55" font-size="14" font-weight="600">Edu Hotspot Portal</text>
+  </g>
+</svg>
