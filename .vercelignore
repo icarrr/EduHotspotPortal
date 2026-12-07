@@ -1,0 +1,7 @@
+app/
+docs/
+instance/
+migrations/
+test/
+.env
+.env.*

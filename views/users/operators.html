@@ -57,7 +57,7 @@
                                 </span>
                             {% endif %}
                         </td>
-                        <td>{{ op.created_at.strftime('%Y-%m-%d') }}</td>
+                        <td>{{ op.created_at|strftime('%Y-%m-%d') }}</td>
                         <td>
                             <div class="btn-group" role="group">
                                 <button class="btn btn-sm btn-outline-info" title="Edit">

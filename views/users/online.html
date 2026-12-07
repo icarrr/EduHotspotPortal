@@ -35,7 +35,7 @@
                     {% for session in sessions %}
                     <tr>
                         <td>
-                            {% if session.get('logged_in') %}
+                            {% if session.logged_in %}
                             <span class="badge bg-success">Logged In</span>
                             {% else %}
                             <span class="badge bg-warning">Not Logged In</span>
@@ -46,8 +46,8 @@
                                 <div class="avatar avatar-sm bg-success-lt me-2">
                                     <i class="ti ti-user"></i>
                                 </div>
-                                {% if session.get('logged_in') %}
-                                <strong>{{ session.get('user') }}</strong>
+                                {% if session.logged_in %}
+                                <strong>{{ session.user }}</strong>
                                 {% else %}
                                 <span class="text-muted">{{ session['mac-address'] }}</span>
                                 {% endif %}
@@ -67,7 +67,7 @@
                             </div>
                         </td>
                         <td>
-                            {% if session.get('logged_in') %}
+                            {% if session.logged_in %}
                             <a href="{{ url_for('users.disconnect', session_id=session['.id']) }}"
                                class="btn btn-sm btn-outline-danger"
                                onclick="return confirm('Disconnect {{ session.user }}?')">

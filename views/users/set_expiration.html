@@ -37,7 +37,7 @@
                                 <i class="ti ti-calendar"></i>
                             </span>
                             <input type="date" class="form-control" id="expire_date" name="expire_date"
-                                   value="{{ current_expires.strftime('%Y-%m-%d') if current_expires else '' }}">
+                                   value="{{ current_expires|strftime('%Y-%m-%d') if current_expires else '' }}">
                         </div>
                         <small class="text-muted">Leave empty to remove expiration</small>
                     </div>
@@ -45,7 +45,7 @@
                     {% if current_expires %}
                     <div class="alert bg-light-lt" role="alert">
                         <i class="ti ti-clock-check me-2"></i>
-                        Current expiration: <strong>{{ current_expires.strftime('%Y-%m-%d') }}</strong>
+                        Current expiration: <strong>{{ current_expires|strftime('%Y-%m-%d') }}</strong>
                     </div>
                     {% endif %}
                 </div>

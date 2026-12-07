@@ -168,7 +168,7 @@
                             {% for session in active_sessions %}
                             <tr>
                                 <td>
-                                    {% if session.get('logged_in') %}
+                                    {% if session.logged_in %}
                                     <span class="badge bg-success">Logged In</span>
                                     {% else %}
                                     <span class="badge bg-warning">Not Logged In</span>
@@ -176,11 +176,11 @@
                                 </td>
                         <td>
                             <div class="d-flex align-items-center">
-                                <div class="avatar avatar-sm {% if session.get('logged_in') %}bg-success-lt{% else %}bg-warning-lt{% endif %} me-2">
+                                <div class="avatar avatar-sm {% if session.logged_in %}bg-success-lt{% else %}bg-warning-lt{% endif %} me-2">
                                     <i class="ti ti-user"></i>
                                 </div>
-                                {% if session.get('logged_in') %}
-                                <strong>{{ session.get('user', 'N/A') }}</strong>
+                                {% if session.logged_in %}
+                                <strong>{{ (session.user or 'N/A') }}</strong>
                                 {% else %}
                                 <span class="text-muted">{{ session['mac-address'] }}</span>
                                 {% endif %}
@@ -200,7 +200,7 @@
                                     </div>
                                 </td>
                             <td>
-                                {% if session.get('logged_in') %}
+                                {% if session.logged_in %}
                                 <a href="{{ url_for('users.disconnect', session_id=session['.id']) }}"
                                    class="btn btn-sm btn-outline-danger"
                                    onclick="return confirm('Disconnect {{ session.user }}?')">

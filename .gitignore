@@ -27,3 +27,10 @@ adminlte/
 app/static/adminlte/
 static/adminlte/
 adminlte.zip
+
+# Node / Vercel
+node_modules/
+.vercel/
+.vercel
+.env*
+!.env.example
