@@ -11,18 +11,22 @@
             <i class="ti ti-router me-2"></i>MikroTik Connection Settings
         </h3>
         <div class="card-tools">
-            <button type="button" class="btn btn-sm btn-outline-info" onclick="testConnection()">
+            <button type="button" class="btn btn-sm btn-outline-info btn-test-connection" data-url="{{ url_for('settings.test_connection') }}">
                 <i class="ti ti-plug me-1"></i>Test Connection
             </button>
-            <a href="{{ url_for('settings.init_profiles') }}" class="btn btn-sm btn-success">
-                <i class="ti ti-cogs me-1"></i>Init Default Profiles
-            </a>
+            <form method="POST" action="{{ url_for('settings.init_profiles') }}" class="d-inline">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-sm btn-success">
+                    <i class="ti ti-cogs me-1"></i>Init Default Profiles
+                </button>
+            </form>
             <a href="{{ url_for('settings.expiration_settings') }}" class="btn btn-sm btn-warning">
                 <i class="ti ti-clock me-1"></i>Expiration Settings
             </a>
         </div>
     </div>
     <form method="POST">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="card-body">
             <div class="row g-3">
                 <div class="col-md-6">
@@ -78,6 +82,17 @@
                 </div>
                 <small class="text-muted">Enable for secure connection to MikroTik</small>
             </div>
+
+            <div class="mt-3">
+                <label class="form-label fw-500">Router certificate (pinned, PEM)</label>
+                <textarea class="form-control font-monospace" name="mikrotik_tls_cert" rows="4"
+                          placeholder="-----BEGIN CERTIFICATE----- … (leave blank to keep current)"></textarea>
+                <small class="text-muted">
+                    {% if settings.tls_fingerprint %}Pinned SHA-256: <code>{{ settings.tls_fingerprint }}</code>.
+                    It must match <code>/certificate print detail</code> on the router.
+                    {% else %}Not pinned: the router certificate must be from a public CA (e.g. Let's Encrypt).{% endif %}
+                </small>
+            </div>
         </div>
         <div class="card-footer d-flex gap-2">
             <button type="submit" class="btn btn-primary">
@@ -95,6 +110,7 @@
         </h3>
     </div>
     <form method="POST">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="card-body">
             <div class="form-check form-switch form-check-lg mb-3">
                 <input class="form-check-input" type="checkbox" name="student_time_control_enabled"
@@ -154,16 +170,17 @@
                         <td>{{ rp.description or '-' }}</td>
                         <td>
                             <div class="btn-group" role="group">
-                                <button class="btn btn-sm btn-outline-info"
-                                        onclick="editMapping({{ rp.id }}, '{{ rp.role }}', '{{ rp.profile_name }}', '{{ rp.description or '' }}')">
+                                <button type="button" class="btn btn-sm btn-outline-info btn-edit-mapping" aria-label="Edit mapping"
+                                        data-id="{{ rp.id }}" data-role="{{ rp.role }}" data-profile-name="{{ rp.profile_name }}" data-description="{{ rp.description or '' }}">
                                     <i class="ti ti-edit"></i>
                                 </button>
-                                <a href="{{ url_for('settings.delete_role_profile', id=rp.id) }}"
+                                <button type="submit" form="delete-mapping-{{ rp.id }}"
                                    class="btn btn-sm btn-outline-danger"
-                                   onclick="return confirm('Delete this mapping?')">
+                                   data-confirm="Delete this mapping?">
                                     <i class="ti ti-trash"></i>
-                                </a>
+                                </button>
                             </div>
+                            <form id="delete-mapping-{{ rp.id }}" method="POST" action="{{ url_for('settings.delete_role_profile', id=rp.id) }}" hidden><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
                         </td>
                     </tr>
                     {% else %}
@@ -185,6 +202,7 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <form method="POST" action="{{ url_for('settings.add_role_profile') }}">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <div class="modal-header">
                     <h5 class="modal-title">
                         <i class="ti ti-mapping me-2"></i>Add/Edit Role-Profile Mapping
@@ -224,30 +242,4 @@
     </div>
 </div>
 
-{% block extra_js %}
-<script>
-function testConnection() {
-    fetch('{{ url_for("settings.test_connection") }}')
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                alert('Connection successful!');
-            } else {
-                alert('Connection failed: ' + data.message);
-            }
-        })
-        .catch(err => {
-            alert('Connection test failed: ' + err);
-        });
-}
-
-function editMapping(id, role, profile_name, description) {
-    document.querySelector('[name="id"]').value = id;
-    document.querySelector('[name="role"]').value = role;
-    document.querySelector('[name="profile_name"]').value = profile_name;
-    document.querySelector('[name="description"]').value = description;
-    new bootstrap.Modal(document.getElementById('addRoleProfileModal')).show();
-}
-</script>
-{% endblock %}{# endblock extra_js #}
 {% endblock %}{# endblock content #}

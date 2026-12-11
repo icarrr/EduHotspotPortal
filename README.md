@@ -32,7 +32,7 @@
 
 - Node.js 22 (via `nvm`)
 - Database Neon (pakai connection string *pooled*)
-- MikroTik dengan API aktif (port 8728/8729) yang **bisa dijangkau dari internet**. Vercel tidak bisa mengakses IP lokal seperti `192.168.x.x`; gunakan IP publik/port-forward (sebaiknya API-SSL 8729 dan dibatasi firewall) atau tunnel.
+- MikroTik dengan API aktif (port 8728/8729) yang **bisa dijangkau dari internet**. Vercel tidak bisa mengakses IP lokal seperti `192.168.x.x`; gunakan IP publik/port-forward ke **API-SSL 8729** yang diperketat (lihat [API Connection](#-api-connection-mikrotik)).
 
 ## 🚀 Deploy ke Vercel
 
@@ -71,6 +71,19 @@ cp .env.example .env    # isi DATABASE_URL (sebaiknya branch Neon terpisah), SEC
 npm run dev             # http://localhost:7171
 npm test                # butuh DATABASE_URL ke database uji; test menulis data ke DB tersebut
 ```
+
+### Database uji (Neon test branch)
+
+**Peringatan:** test menulis ke database (membuat schema, membuat ulang operator `op_test`, menghapus `login_attempts`, menimpa setting `mikrotik_host`/`mikrotik_port`). **Jangan pernah** arahkan `DATABASE_URL` test ke database production.
+
+1. Di Neon Console, buat branch baru dari branch production dengan opsi **Schema only** (tanpa data), misalnya `test`.
+2. Salin connection string **direct** (bukan pooled, host tanpa `-pooler`) dari branch tersebut.
+3. Jalankan test tanpa mengubah `.env`:
+   ```bash
+   DATABASE_URL='postgresql://…' npm test
+   ```
+
+CI (`.github/workflows/test.yml`) menjalankan `npm test` di setiap push dan pull request memakai repo secret `TEST_DATABASE_URL` (isi dengan connection string branch uji di atas, bukan production). PR dari fork tidak mendapat secret sehingga job akan gagal dengan pesan yang jelas.
 
 ## 🔐 Login Awal
 
@@ -119,16 +132,48 @@ Download template: **User Management** → **Import** → **Download XLSX Templa
 
 ## 🔧 API Connection (MikroTik)
 
-1. Pastikan API diaktifkan di MikroTik:
+**Keputusan:** router diakses lewat **API-SSL (8729) yang terbuka ke internet dan diperketat**, dengan sertifikat
+router di-*pin* di aplikasi. Vercel tidak punya IP keluar yang tetap, jadi firewall **tidak** bisa membatasi ke
+"IP server saja"; keamanannya berasal dari TLS yang diverifikasi, user API minimal, dan rate limit firewall.
+Alasan lengkap: [`docs/security-review.md` §5](docs/security-review.md).
+
+### Runbook hardening router (RouterOS v7)
+
+1. **Sertifikat untuk API-SSL** (self-signed, lalu di-pin di aplikasi):
    ```
-   /user group
-   add name=api-group policy=api,read,write
-   
-   /user
-   add name=apiuser group=api-group password=apipassword
+   /certificate add name=ehp-api common-name=ehp-api days-valid=3650 key-usage=digital-signature,key-encipherment,tls-server
+   /certificate sign ehp-api
+   /certificate export-certificate ehp-api
    ```
-2. Pastikan port API bisa diakses dari internet (lihat Prasyarat).
-3. Test koneksi di menu **Settings** → **Test Connection**.
+   Unduh `cert_export_ehp-api.crt` dari **Files**, tempel isinya (PEM) ke **Settings → Router certificate**.
+   Settings lalu menampilkan SHA-256 yang di-pin; cocokkan dengan `fingerprint` di `/certificate print detail`
+   (abaikan titik dua dan huruf besar/kecil). Jika fingerprint berbeda, aplikasi menolak koneksi.
+2. **Service:** hanya API-SSL yang hidup; API plaintext dan service lain dimatikan.
+   ```
+   /ip service disable api,telnet,ftp,www
+   /ip service set api-ssl certificate=ehp-api port=8729 disabled=no
+   ```
+   Di Settings: centang **Use SSL**, port `8729`. Di production aplikasi menolak konek jika SSL tidak aktif.
+3. **User API khusus dengan hak minimal** (password acak panjang, tidak dipakai di tempat lain):
+   ```
+   /user group add name=ehp-api policy=api,read,write
+   /user add name=ehp-api group=ehp-api password=<acak-minimal-32-karakter>
+   ```
+   Tambahkan `sensitive` ke policy hanya jika kolom password hotspot di halaman Users/export harus tetap tampil.
+   Jangan isi `address=` pada user: IP Vercel berubah-ubah.
+4. **Firewall: batasi percobaan koneksi baru ke 8729** (letakkan di atas rule drop umum pada chain `input`):
+   ```
+   /ip firewall filter
+   add chain=input protocol=tcp dst-port=8729 src-address-list=ehp-api-block action=drop comment="EHP: blocked"
+   add chain=input protocol=tcp dst-port=8729 connection-state=new dst-limit=6/1m,6,src-address/1m action=accept comment="EHP: API-SSL rate limited"
+   add chain=input protocol=tcp dst-port=8729 connection-state=new action=add-src-to-address-list address-list=ehp-api-block address-list-timeout=1h comment="EHP: over limit"
+   add chain=input protocol=tcp dst-port=8729 action=drop comment="EHP: drop rest"
+   ```
+5. **Update RouterOS** secara rutin (`/system package update check-for-updates`): port API terlihat dari internet.
+6. Test koneksi di menu **Settings** → **Test Connection**.
+
+Tanpa sertifikat yang di-pin, aplikasi hanya menerima sertifikat dari CA publik (mis. Let's Encrypt lewat
+`/certificate enable-ssl-certificate`) dengan hostname yang cocok. Jangan pernah mematikan verifikasi TLS.
 
 ## 📂 Struktur Proyek
 

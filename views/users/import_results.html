@@ -45,7 +45,7 @@
                             <code class="bg-dark-lt px-2 py-1 rounded">{{ user.password }}</code>
                         </td>
                         <td>
-                            <button class="btn btn-sm btn-outline-info" onclick="copyPassword('{{ user.password }}')">
+                            <button type="button" class="btn btn-sm btn-outline-info btn-copy-password" data-password="{{ user.password }}">
                                 <i class="ti ti-copy me-1"></i>Copy
                             </button>
                         </td>
@@ -56,12 +56,19 @@
         </div>
 
         <div class="d-flex gap-2">
+            {% if current_user.has_role('admin_it') %}
             <form method="POST" action="{{ url_for('users.download_passwords') }}" class="d-inline">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <input type="hidden" name="data" value="{{ created_users|tojson }}">
                 <button type="submit" class="btn btn-primary">
                     <i class="ti ti-download me-1"></i>Download Passwords (XLSX)
                 </button>
             </form>
+            {% else %}
+            <p class="text-muted mb-0 align-self-center">
+                <i class="ti ti-lock me-1"></i>Copy the passwords now. Only an admin can download them as XLSX.
+            </p>
+            {% endif %}
             <a href="{{ url_for('users.index') }}" class="btn btn-outline-secondary">
                 <i class="ti ti-users me-1"></i>Go to User List
             </a>
@@ -92,24 +99,3 @@
 
 {% endblock %}
 
-{% block extra_js %}
-<script>
-function copyPassword(password) {
-    navigator.clipboard.writeText(password).then(function() {
-        // Show a temporary success message
-        const btn = event.target.closest('button');
-        const originalHTML = btn.innerHTML;
-        btn.innerHTML = '<i class="ti ti-check me-1"></i>Copied!';
-        btn.classList.remove('btn-outline-info');
-        btn.classList.add('btn-success');
-        setTimeout(() => {
-            btn.innerHTML = originalHTML;
-            btn.classList.remove('btn-success');
-            btn.classList.add('btn-outline-info');
-        }, 2000);
-    }).catch(function(err) {
-        alert('Failed to copy password: ' + err);
-    });
-}
-</script>
-{% endblock %}

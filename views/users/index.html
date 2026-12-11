@@ -12,15 +12,18 @@
         <div class="card-tools">
             {% if current_user.has_role('admin_it') %}
             <form method="POST" action="{{ url_for('users.bulk_delete') }}" id="bulk-delete-form" style="display: inline;">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-danger btn-sm" id="bulk-delete-btn" disabled
-                        onclick="return confirm('Delete selected users?')">
+                        data-confirm="Delete selected users?">
                     <i class="ti ti-trash-x me-1"></i>Delete Selected (<span id="selected-count">0</span>)
                 </button>
             </form>
             {% endif %}
+            {% if current_user.has_role('admin_it') %}
             <a href="{{ url_for('users.export_users') }}" class="btn btn-info btn-sm">
                 <i class="ti ti-download me-1"></i>Export
             </a>
+            {% endif %}
             <a href="{{ url_for('users.add') }}" class="btn btn-primary btn-sm">
                 <i class="ti ti-user-plus me-1"></i>Add User
             </a>
@@ -59,7 +62,7 @@
                             <input type="checkbox" id="select-all">
                         </th>
                         <th>Username</th>
-                        <th>Password</th>
+                        {% if current_user.has_role('admin_it') %}<th>Password</th>{% endif %}
                         <th>Name/Role</th>
                         <th>Profile</th>
                         <th>Status</th>
@@ -80,12 +83,16 @@
                                 <strong>{{ user.name }}</strong>
                             </div>
                         </td>
+                        {% if current_user.has_role('admin_it') %}
                         <td>
-                            <span class="password-mask" data-password="{{ user.password | default('', true) }}">••••••••</span>
-                            <button class="btn btn-sm btn-link p-0 ms-1 toggle-password" type="button" title="Show/Hide Password">
+                            <span class="password-mask">••••••••</span>
+                            <button class="btn btn-sm btn-link p-0 ms-1 toggle-password" type="button"
+                                    title="Show/Hide Password" aria-label="Show password for {{ user.name }}"
+                                    data-url="{{ url_for('users.password', username=user.name) }}">
                                 <i class="ti ti-eye"></i>
                             </button>
                         </td>
+                        {% endif %}
                         <td>
                             {{ user.comment or '-' }}
                             {% if user.comment and 'role:' in user.comment %}
@@ -118,34 +125,39 @@
                                     <i class="ti ti-key"></i>
                                 </button>
                                 {% if current_user.has_role('admin_it') %}
-                                <a href="{{ url_for('users.reset_counters', username=user.name) }}"
+                                <button type="submit" form="reset-counters-{{ loop.index }}"
                                    class="btn btn-sm btn-outline-secondary"
-                                   onclick="return confirm('Reset counters for {{ user.name }}?')" title="Reset Counters">
+                                   data-confirm="Reset counters for {{ user.name }}?" title="Reset Counters">
                                     <i class="ti ti-refresh"></i>
-                                </a>
+                                </button>
                                 {% endif %}
-                                <a href="{{ url_for('users.toggle', username=user.name) }}"
+                                <button type="submit" form="toggle-{{ loop.index }}"
                                    class="btn btn-sm {% if user.disabled == True %}btn-outline-success{% else %}btn-outline-secondary{% endif %}"
                                    title="{% if user.disabled == True %}Enable{% else %}Disable{% endif %}">
                                     <i class="ti {% if user.disabled == True %}ti-check{% else %}ti-ban{% endif %}"></i>
-                                </a>
+                                </button>
                                 <a href="{{ url_for('users.set_expiration', username=user.name) }}"
                                    class="btn btn-sm btn-outline-warning" title="Set Expiration">
                                     <i class="ti ti-clock"></i>
                                 </a>
                                 {% if current_user.has_role('admin_it') %}
-                                <a href="{{ url_for('users.delete', username=user.name) }}"
+                                <button type="submit" form="delete-{{ loop.index }}"
                                    class="btn btn-sm btn-outline-danger"
-                                   onclick="return confirm('Delete user {{ user.name }}?')" title="Delete">
+                                   data-confirm="Delete user {{ user.name }}?" title="Delete">
                                     <i class="ti ti-trash"></i>
-                                </a>
+                                </button>
                                 {% endif %}
                             </div>
+                            <form id="toggle-{{ loop.index }}" method="POST" action="{{ url_for('users.toggle', username=user.name) }}" hidden><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+                            {% if current_user.has_role('admin_it') %}
+                            <form id="reset-counters-{{ loop.index }}" method="POST" action="{{ url_for('users.reset_counters', username=user.name) }}" hidden><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+                            <form id="delete-{{ loop.index }}" method="POST" action="{{ url_for('users.delete', username=user.name) }}" hidden><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+                            {% endif %}
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="text-center py-5">
+                        <td colspan="{{ 7 if current_user.has_role('admin_it') else 6 }}" class="text-center py-5">
                             <i class="ti ti-users-off fs-3 text-muted mb-3"></i>
                             <p class="text-muted">No users found</p>
                         </td>
@@ -166,6 +178,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <form id="reset-password-form" method="POST">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <div class="modal-body">
                     <p class="mb-3">Reset password for <strong id="reset-username-display"></strong></p>
                     <input type="hidden" name="password" id="reset-password-input">
@@ -202,59 +215,4 @@
         </div>
     </div>
 </div>
-
-{% block extra_js %}
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const usernameDisplay = document.getElementById('reset-username-display');
-    const passwordInput = document.getElementById('reset-password-input');
-    const generatedInput = document.getElementById('generated-password');
-    const manualInput = document.getElementById('manual-password');
-    const form = document.getElementById('reset-password-form');
-    const submitBtn = document.getElementById('btn-reset-generate');
-    let currentUsername = '';
-
-    function setFormAction(username) {
-        form.action = '/users/reset-password/' + encodeURIComponent(username);
-    }
-
-    document.querySelectorAll('.btn-reset-pwd').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            currentUsername = this.dataset.username;
-            usernameDisplay.textContent = currentUsername;
-            setFormAction(currentUsername);
-            manualInput.value = '';
-            fetchGenerated();
-            new bootstrap.Modal(document.getElementById('resetPasswordModal')).show();
-        });
-    });
-
-    function fetchGenerated() {
-        fetch('/users/reset-password/' + encodeURIComponent(currentUsername))
-            .then(r => r.json())
-            .then(data => {
-                generatedInput.value = data.password;
-                submitBtn.textContent = 'Apply ' + data.password;
-            })
-            .catch(() => { generatedInput.value = 'Error'; });
-    }
-
-    document.getElementById('btn-generate').addEventListener('click', fetchGenerated);
-
-    document.getElementById('btn-apply-manual').addEventListener('click', function() {
-        const val = manualInput.value.trim();
-        if (val.length < 3) { alert('Password must be at least 3 characters'); return; }
-        passwordInput.value = val;
-        submitBtn.textContent = 'Apply ' + val;
-        submitBtn.click();
-    });
-
-    manualInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            document.getElementById('btn-apply-manual').click();
-        }
-    });
-});
-</script>
-{% endblock %}{% endblock %}{# main endblock #}
+{% endblock %}{# main endblock #}

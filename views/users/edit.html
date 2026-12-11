@@ -13,6 +13,7 @@
                 </h3>
             </div>
             <form method="POST">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <div class="card-body">
                     <div class="mb-3">
                         <label class="form-label fw-500">Username</label>
@@ -87,6 +88,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <form id="reset-password-form" method="POST">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <div class="modal-body">
                     <p class="mb-3">Reset password for <strong id="reset-username-display"></strong></p>
                     <input type="hidden" name="password" id="reset-password-input">
@@ -124,59 +126,4 @@
     </div>
 </div>
 
-{% block extra_js %}
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const usernameDisplay = document.getElementById('reset-username-display');
-    const passwordInput = document.getElementById('reset-password-input');
-    const generatedInput = document.getElementById('generated-password');
-    const manualInput = document.getElementById('manual-password');
-    const form = document.getElementById('reset-password-form');
-    const submitBtn = document.getElementById('btn-reset-generate');
-    let currentUsername = '';
-
-    function setFormAction(username) {
-        form.action = '/users/reset-password/' + encodeURIComponent(username);
-    }
-
-    document.querySelectorAll('.btn-reset-pwd').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            currentUsername = this.dataset.username;
-            usernameDisplay.textContent = currentUsername;
-            setFormAction(currentUsername);
-            manualInput.value = '';
-            fetchGenerated();
-            new bootstrap.Modal(document.getElementById('resetPasswordModal')).show();
-        });
-    });
-
-    function fetchGenerated() {
-        fetch('/users/reset-password/' + encodeURIComponent(currentUsername))
-            .then(r => r.json())
-            .then(data => {
-                generatedInput.value = data.password;
-                submitBtn.textContent = 'Apply ' + data.password;
-            })
-            .catch(() => { generatedInput.value = 'Error'; });
-    }
-
-    document.getElementById('btn-generate').addEventListener('click', fetchGenerated);
-
-    document.getElementById('btn-apply-manual').addEventListener('click', function() {
-        const val = manualInput.value.trim();
-        if (val.length < 3) { alert('Password must be at least 3 characters'); return; }
-        passwordInput.value = val;
-        submitBtn.textContent = 'Apply ' + val;
-        submitBtn.click();
-    });
-
-    manualInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            document.getElementById('btn-apply-manual').click();
-        }
-    });
-});
-</script>
-{% endblock %}
 {% endblock %}

@@ -7,8 +7,8 @@
     <link rel="icon" type="image/svg+xml" href="/static/img/logo-mark.svg">
 
     <!-- Modern Bootstrap 5 + Tabler Icons style -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.57.0/dist/tabler-icons.min.css" rel="stylesheet" integrity="sha384-uKzxHpRKDh4FRm1nORNNGd+L9RGvk2SWCLijjOGgWfKZtoUFUqWcP1zpiQ0l6ss9" crossorigin="anonymous">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Custom CSS for modern look -->
@@ -374,7 +374,7 @@
     {% if current_user.is_authenticated %}
     <header class="header">
         <div class="header-left">
-            <button class="btn btn-link mobile-toggle" onclick="document.getElementById('sidebar').classList.toggle('active')">
+            <button type="button" class="btn btn-link mobile-toggle" aria-label="Toggle menu">
                 <i class="ti ti-menu-2"></i>
             </button>
         </div>
@@ -391,9 +391,12 @@
                         <i class="ti ti-badge"></i> Role: {{ current_user.role|title }}
                     </span></li>
                     <li><hr class="dropdown-divider"></li>
-                    <li><a class="dropdown-item" href="{{ url_for('auth.logout') }}">
-                        <i class="ti ti-logout"></i> Logout
-                    </a></li>
+                    <li><form method="POST" action="{{ url_for('auth.logout') }}">
+                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                        <button type="submit" class="dropdown-item">
+                            <i class="ti ti-logout"></i> Logout
+                        </button>
+                    </form></li>
                 </ul>
             </div>
         </div>
@@ -427,7 +430,7 @@
     {% endif %}
 
     <!-- Scripts -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous"></script>
     <script src="{{ url_for('static', filename='js/custom.js') }}"></script>
     {% block extra_js %}{% endblock %}
 </body>

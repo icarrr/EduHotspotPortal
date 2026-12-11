@@ -15,7 +15,9 @@ const ALLOWED_ROLES = ['admin', 'guru', 'siswa', 'trial'];
 const MAX_IMPORT_ROWS = 1000;
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_WINDOW_MIN = 15;
+const SESSION_MAX_AGE_MS = 12 * 3600e3;
 const USERNAME_RE = /^[\w.@-]{1,64}$/;
+const PROFILE_FIELD_RE = /^[A-Za-z0-9_.-]{1,64}$/; // role-profile role / profile_name (SR-03)
 const MAC_RE = /^([0-9A-F]{2}[:-]){5}([0-9A-F]{2})$/;
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -24,8 +26,31 @@ if (IS_PROD && (process.env.SECRET_KEY || '').length < 32) {
 }
 
 export const app = express();
-app.set('trust proxy', true); // Vercel sets X-Forwarded-For
+app.set('trust proxy', 1); // one hop: the client IP Vercel appends to X-Forwarded-For, not a client-supplied one
 app.disable('x-powered-by');
+// SR-12. style-src keeps 'unsafe-inline' for the inline <style>/style= in the templates; scripts never get it.
+// Google Fonts (Inter) is dynamic per browser, so it is allowed by origin only, without SRI.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://cdn.jsdelivr.net",
+  "style-src 'self' https://cdn.jsdelivr.net https://fonts.googleapis.com 'unsafe-inline'",
+  "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.set({
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+  });
+  next();
+});
 // Defaults so error pages render even if a request fails before the session middleware finishes.
 Object.assign(app.locals, {
   get_flashed_messages: () => [],
@@ -65,7 +90,7 @@ app.use(cookieSession({
   httpOnly: true,
   sameSite: 'lax',
   secure: IS_PROD,
-  maxAge: 12 * 3600e3,
+  maxAge: SESSION_MAX_AGE_MS,
 }));
 
 app.use(async (req, res, next) => {
@@ -75,15 +100,30 @@ app.use(async (req, res, next) => {
   res.locals.request = { endpoint: null };
   res.locals.current_user = { is_authenticated: false, has_role: () => false };
   if (req.session.uid) {
-    const op = await one('SELECT id, username, name, role, active FROM operators WHERE id = $1', [req.session.uid]);
+    const fresh = Date.now() - (req.session.iat || 0) < SESSION_MAX_AGE_MS; // server-side expiry, a copied cookie stops working
+    const op = fresh && await one('SELECT id, username, name, role, active FROM operators WHERE id = $1', [req.session.uid]);
     if (op?.active) {
       req.user = op;
       res.locals.current_user = { ...op, is_authenticated: true, is_active: true, has_role: (...r) => r.includes(op.role) };
     } else {
-      req.session = null; // deleted or deactivated operator
+      req.session = {}; // expired session, or deleted/deactivated operator
     }
   }
+  req.session.csrf ||= crypto.randomBytes(32).toString('base64url');
+  res.locals.csrf_token = req.session.csrf;
   next();
+});
+
+const csrfOk = (req) => {
+  const given = Buffer.from(String(req.body?._csrf ?? ''));
+  const want = Buffer.from(req.session.csrf);
+  return given.length === want.length && crypto.timingSafeEqual(given, want);
+};
+// Every state-changing request needs the session's token. The multipart import checks it itself after multer.
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path === '/api/cron') return next();
+  if (req.path === '/users/import' && req.is('multipart/form-data')) return next();
+  return csrfOk(req) ? next() : forbidden(res);
 });
 
 const loginRequired = (req, res, next) => (req.user ? next() : res.redirect(routes['auth.login']));
@@ -115,10 +155,12 @@ const param = (req, name) => String(req.params[name] ?? '');
 // ---------- auth ----------
 route(['get'], 'auth.login', '/auth/login', (req, res) => res.render('auth/login.html'));
 app.post('/auth/login', async (req, res) => {
-  const ip = req.ip || 'unknown';
+  const ip = String(req.ip || 'unknown').slice(0, 64);
+  // Record the attempt before counting, so a burst of parallel guesses cannot all see a low count.
+  await query('INSERT INTO login_attempts (ip) VALUES ($1)', [ip]);
   const { n } = await one(
     `SELECT count(*)::int AS n FROM login_attempts WHERE ip = $1 AND ts > now() - interval '${LOGIN_WINDOW_MIN} minutes'`, [ip]);
-  if (n >= LOGIN_MAX_FAILS) {
+  if (n > LOGIN_MAX_FAILS) {
     req.flash(`Too many failed attempts. Try again in ${LOGIN_WINDOW_MIN} minutes.`, 'danger');
     return res.status(429).render('auth/login.html');
   }
@@ -126,17 +168,16 @@ app.post('/auth/login', async (req, res) => {
   const op = await one('SELECT id, password_hash, active FROM operators WHERE username = $1', [username]);
   if (op?.active && checkPassword(req.body.password || '', op.password_hash)) {
     await query('DELETE FROM login_attempts WHERE ip = $1', [ip]);
-    req.session = { uid: op.id }; // fresh session object on login
+    req.session = { uid: op.id, iat: Date.now() }; // fresh session object; the next request issues a new CSRF token
     req.flash('Login successful', 'success');
     return res.redirect(routes['main.dashboard']);
   }
-  await query('INSERT INTO login_attempts (ip) VALUES ($1)', [ip]);
   await query(`DELETE FROM login_attempts WHERE ts < now() - interval '1 day'`);
   req.flash('Invalid username or password', 'danger');
   res.render('auth/login.html');
 });
 
-route(['get'], 'auth.logout', '/auth/logout', loginRequired, (req, res) => {
+route(['post'], 'auth.logout', '/auth/logout', loginRequired, (req, res) => {
   req.session = { flashes: [['info', 'Logged out successfully']] };
   res.redirect(routes['auth.login']);
 });
@@ -184,7 +225,19 @@ route(['get'], 'users.index', '/users/', operatorRequired, async (req, res) => {
     users = users.filter((u) => String(u.name ?? '').toLowerCase().includes(search) || String(u.comment ?? '').toLowerCase().includes(search));
     if (!users.length) req.flash(`No users found for "${search}"`, 'info');
   }
-  res.render('users/index.html', { users, search });
+  // Passwords are fetched one at a time from users.password (admin only), never sent in the list.
+  res.set('Cache-Control', 'no-store');
+  res.render('users/index.html', { users: users.map(({ password, ...u }) => u), search });
+});
+
+route(['get'], 'users.password', '/users/password/:username', adminRequired, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const username = param(req, 'username');
+  if (!USERNAME_RE.test(username)) return res.status(400).json({ error: 'Invalid username' });
+  // getHotspotUsers logs router errors server-side and returns [] on failure.
+  const user = (await withMikrotik((mt) => mt.getHotspotUsers())).find((u) => String(u.name) === username);
+  if (!user) return res.status(404).json({ error: 'Password unavailable' });
+  res.json({ username, password: String(user.password ?? '') });
 });
 
 route(['get', 'post'], 'users.add', '/users/add', operatorRequired, async (req, res) => {
@@ -198,12 +251,16 @@ route(['get', 'post'], 'users.add', '/users/add', operatorRequired, async (req, 
   }
   const [ok, message] = await withMikrotik((mt) => mt.addHotspotUser(username, password, role, role));
   if (!ok) {
-    req.flash(`Failed to add user: ${message}`, 'danger');
+    console.error(`Add ${username} failed: ${message}`);
+    req.flash('Failed to add user', 'danger');
     return res.render('users/add.html');
   }
   await audit(req.user.id, 'create', username, `Role: ${role}`);
-  req.flash(`User ${username} added successfully. Password: ${password}`, 'success');
-  res.redirect(routes['users.index']);
+  // Shown on this response only: a flash would keep the password in the (signed, not encrypted) session cookie.
+  res.set('Cache-Control', 'no-store');
+  res.render('users/add.html', {
+    get_flashed_messages: () => [...res.locals.get_flashed_messages(), ['success', `User ${username} added successfully. Password: ${password}`]],
+  });
 });
 
 route(['get', 'post'], 'users.edit', '/users/edit/:username', operatorRequired, async (req, res) => {
@@ -222,20 +279,22 @@ route(['get', 'post'], 'users.edit', '/users/edit/:username', operatorRequired, 
       await audit(req.user.id, 'update', username, `Profile: ${profile}, disabled: ${disabled}`);
       req.flash(`User ${username} updated`, 'success');
     } else {
-      req.flash(`Failed to update user: ${message}`, 'danger');
+      console.error(`Update ${username} failed: ${message}`);
+      req.flash('Failed to update user', 'danger');
     }
     res.redirect(routes['users.index']);
   });
 });
 
-route(['get'], 'users.delete', '/users/delete/:username', adminRequired, async (req, res) => {
+route(['post'], 'users.delete', '/users/delete/:username', adminRequired, async (req, res) => {
   const username = param(req, 'username');
   const [ok, message] = await withMikrotik((mt) => mt.deleteHotspotUser(username));
   if (ok) {
     await audit(req.user.id, 'delete', username, 'Deleted');
     req.flash(`User ${username} deleted`, 'success');
   } else {
-    req.flash(`Failed to delete user: ${message}`, 'danger');
+    console.error(`Delete ${username} failed: ${message}`);
+    req.flash('Failed to delete user', 'danger');
   }
   res.redirect(routes['users.index']);
 });
@@ -262,6 +321,7 @@ route(['post'], 'users.bulk_delete', '/users/bulk-delete', adminRequired, async 
 route(['get', 'post'], 'users.reset_password', '/users/reset-password/:username', operatorRequired, async (req, res) => {
   const username = param(req, 'username');
   if (req.method !== 'POST') {
+    res.set('Cache-Control', 'no-store');
     return res.json({ password: crypto.randomBytes(6).toString('base64url').slice(0, 8), username });
   }
   const newPassword = String(req.body.password || '').trim();
@@ -274,31 +334,33 @@ route(['get', 'post'], 'users.reset_password', '/users/reset-password/:username'
     await audit(req.user.id, 'reset', username, 'Password reset by operator');
     req.flash(`Password for ${username} has been reset`, 'success');
   } else {
-    req.flash(`Failed to reset password: ${message}`, 'danger');
+    console.error(`Password reset for ${username} failed: ${message}`);
+    req.flash('Failed to reset password', 'danger');
   }
   res.redirect(routes['users.index']);
 });
 
-route(['get'], 'users.reset_counters', '/users/reset-counters/:username', operatorRequired, async (req, res) => {
+route(['post'], 'users.reset_counters', '/users/reset-counters/:username', operatorRequired, async (req, res) => {
   const username = param(req, 'username');
   const [ok, message] = await withMikrotik((mt) => mt.resetUserCounters(username));
   if (ok) {
     await audit(req.user.id, 'update', username, 'Counters reset');
     req.flash(`Counters reset for ${username}`, 'success');
   } else {
-    req.flash(`Failed to reset counters: ${message}`, 'danger');
+    console.error(`Counter reset for ${username} failed: ${message}`);
+    req.flash('Failed to reset counters', 'danger');
   }
   res.redirect(routes['users.index']);
 });
 
-route(['get'], 'users.toggle', '/users/toggle/:username', operatorRequired, async (req, res) => {
+route(['post'], 'users.toggle', '/users/toggle/:username', operatorRequired, async (req, res) => {
   const username = param(req, 'username');
   await withMikrotik(async (mt) => {
     const user = (await mt.getHotspotUsers()).find((u) => String(u.name) === username);
     if (!user) return req.flash('User not found', 'danger');
     const enable = user.disabled === true;
     const [ok, message] = enable ? await mt.enableUser(username) : await mt.disableUser(username);
-    if (!ok) return req.flash(`Failed to update user: ${message}`, 'danger');
+    if (!ok) { console.error(`Toggle ${username} failed: ${message}`); return req.flash('Failed to update user', 'danger'); }
     await audit(req.user.id, enable ? 'enable' : 'disable', username, 'Toggled by operator');
     req.flash(`User ${username} ${enable ? 'enabled' : 'disabled'}`, 'success');
   });
@@ -310,9 +372,16 @@ route(['get'], 'users.online_sessions', '/users/online', operatorRequired, async
   res.render('users/online.html', { sessions });
 });
 
-route(['get'], 'users.disconnect', '/users/disconnect/:session_id', operatorRequired, async (req, res) => {
-  const [ok, message] = await withMikrotik((mt) => mt.disconnectSession(param(req, 'session_id')));
-  req.flash(ok ? 'Session disconnected' : `Failed to disconnect: ${message}`, ok ? 'success' : 'danger');
+route(['post'], 'users.disconnect', '/users/disconnect/:session_id', operatorRequired, async (req, res) => {
+  const sessionId = param(req, 'session_id');
+  const [ok, message] = await withMikrotik((mt) => mt.disconnectSession(sessionId));
+  if (ok) {
+    await audit(req.user.id, 'update', sessionId, 'Session disconnected');
+    req.flash('Session disconnected', 'success');
+  } else {
+    console.error(`Disconnect ${sessionId} failed: ${message}`);
+    req.flash('Failed to disconnect', 'danger');
+  }
   res.redirect(routes['users.online_sessions']);
 });
 
@@ -320,12 +389,14 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 
 route(['get', 'post'], 'users.import_users', '/users/import', operatorRequired, async (req, res) => {
   if (req.method !== 'POST') return res.render('users/import.html');
+  res.set('Cache-Control', 'no-store'); // the results page lists new passwords
   const back = (msg) => { req.flash(msg, 'danger'); res.redirect(routes['users.import_users']); };
   try {
     await new Promise((resolve, reject) => upload(req, res, (e) => (e ? reject(e) : resolve())));
   } catch (e) {
     return back(e.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 5MB)' : 'Upload failed');
   }
+  if (!csrfOk(req)) return forbidden(res);
   if (!req.file || !req.file.originalname) return back('No file selected');
   if (!req.file.originalname.toLowerCase().endsWith('.xlsx')) return back('Please upload an XLSX file');
 
@@ -354,7 +425,7 @@ route(['get', 'post'], 'users.import_users', '/users/import', operatorRequired, 
       const role = ALLOWED_ROLES.includes(rawRole.toLowerCase()) ? rawRole.toLowerCase() : 'siswa';
       const password = generatePassword();
       const [ok, message] = await mt.addHotspotUser(username, password, role, role);
-      if (!ok) { errors.push(`${username}: ${message}`); continue; }
+      if (!ok) { console.error(`Import ${username} failed: ${message}`); errors.push(`${username}: failed`); continue; }
       existing.add(username);
       created_users.push({ username, password, name: name.slice(0, 100) });
       await audit(req.user.id, 'bulk_import', username, `Imported via XLSX, Role: ${role}`);
@@ -374,7 +445,8 @@ route(['get'], 'users.download_template', '/users/download-template', operatorRe
   await sendXlsx(res, wb, 'users_template.xlsx');
 });
 
-route(['post'], 'users.download_passwords', '/users/download-passwords', operatorRequired, async (req, res) => {
+route(['post'], 'users.download_passwords', '/users/download-passwords', adminRequired, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   let users = [];
   try { users = JSON.parse(String(req.body.data || '[]')); } catch { /* empty sheet */ }
   const wb = new ExcelJS.Workbook();
@@ -384,7 +456,8 @@ route(['post'], 'users.download_passwords', '/users/download-passwords', operato
   await sendXlsx(res, wb, 'user_passwords.xlsx');
 });
 
-route(['get'], 'users.export_users', '/users/export', operatorRequired, async (req, res) => {
+route(['get'], 'users.export_users', '/users/export', adminRequired, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const users = await withMikrotik((mt) => mt.getHotspotUsers());
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Hotspot Users');
@@ -412,7 +485,7 @@ route(['get', 'post'], 'users.bind_mac', '/users/bind-mac/:username', operatorRe
     return res.redirect(req.originalUrl);
   }
   const [ok, message] = await withMikrotik((mt) => mt.bindMacToUser(username, mac));
-  if (!ok) { req.flash(`Failed to bind MAC: ${message}`, 'danger'); return page(); }
+  if (!ok) { console.error(`Bind MAC ${username} failed: ${message}`); req.flash('Failed to bind MAC', 'danger'); return page(); }
   await audit(req.user.id, 'update', username, `MAC bound: ${mac}`);
   await query(
     `INSERT INTO hotspot_users (username, mac_address) VALUES ($1, $2)
@@ -421,7 +494,7 @@ route(['get', 'post'], 'users.bind_mac', '/users/bind-mac/:username', operatorRe
   res.redirect(routes['users.index']);
 });
 
-route(['get'], 'users.unbind_mac', '/users/unbind-mac/:username', operatorRequired, async (req, res) => {
+route(['post'], 'users.unbind_mac', '/users/unbind-mac/:username', operatorRequired, async (req, res) => {
   const username = param(req, 'username');
   const [ok, message] = await withMikrotik((mt) => mt.unbindMacFromUser(username));
   if (ok) {
@@ -429,7 +502,8 @@ route(['get'], 'users.unbind_mac', '/users/unbind-mac/:username', operatorRequir
     await query('UPDATE hotspot_users SET mac_address = NULL WHERE username = $1', [username]);
     req.flash(`MAC address unbound from ${username}`, 'success');
   } else {
-    req.flash(`Failed to unbind MAC: ${message}`, 'danger');
+    console.error(`Unbind MAC ${username} failed: ${message}`);
+    req.flash('Failed to unbind MAC', 'danger');
   }
   res.redirect(routes['users.index']);
 });
@@ -524,18 +598,27 @@ route(['get', 'post'], 'settings.index', '/settings/', adminRequired, async (req
       req.flash('Invalid host or port', 'danger');
       return res.redirect(routes['settings.index']);
     }
+    const tlsCert = String(req.body.mikrotik_tls_cert || '').trim();
+    if (tlsCert) {
+      try { new crypto.X509Certificate(tlsCert); } catch {
+        req.flash('Invalid router certificate (paste the PEM of the router certificate)', 'danger');
+        return res.redirect(routes['settings.index']);
+      }
+    }
     await saveSetting('mikrotik_host', host);
     await saveSetting('mikrotik_port', String(port));
     await saveSetting('mikrotik_user', String(req.body.mikrotik_user || '').trim());
     await saveSetting('mikrotik_use_ssl', req.body.mikrotik_use_ssl ? 'true' : 'false');
     await saveSetting('student_time_control_enabled', req.body.student_time_control_enabled ? 'true' : 'false');
     if (req.body.mikrotik_password) await saveSetting('mikrotik_password', String(req.body.mikrotik_password));
+    if (tlsCert) await saveSetting('mikrotik_tls_cert', tlsCert);
     await audit(req.user.id, 'settings_update', 'settings', 'Updated MikroTik settings');
     req.flash('Settings saved successfully', 'success');
     return res.redirect(routes['settings.index']);
   }
   const settings = await getSettings();
   delete settings.mikrotik_password; // never sent back to the browser
+  if (settings.mikrotik_tls_cert) settings.tls_fingerprint = new crypto.X509Certificate(settings.mikrotik_tls_cert).fingerprint256;
   const { rows: role_profiles } = await query('SELECT * FROM role_profiles ORDER BY id');
   res.render('settings/index.html', {
     settings, role_profiles, student_time_control_enabled: settings.student_time_control_enabled === 'true',
@@ -547,7 +630,7 @@ route(['get'], 'settings.test_connection', '/settings/test-connection', adminReq
     if (await mt.connect()) return res.json({ success: true, message: 'Connection successful' });
     res.json({
       success: false,
-      message: `Connection failed to ${mt.host}:${mt.port} (SSL: ${mt.useSsl})`,
+      message: 'Connection failed', // host and port stay in the server log (mikrotik.js)
       hint: 'Check: 1) API user enabled, 2) API service running, 3) Firewall rules (router must be reachable from the internet), 4) Correct credentials',
     });
   });
@@ -557,8 +640,8 @@ route(['post'], 'settings.add_role_profile', '/settings/role-profile/add', admin
   const role = String(req.body.role || '').trim();
   const profile = String(req.body.profile_name || '').trim();
   const description = String(req.body.description || '').slice(0, 100);
-  if (!role || role.length > 20 || !profile || profile.length > 50) {
-    req.flash('Role and profile name are required', 'danger');
+  if (!PROFILE_FIELD_RE.test(role) || role.length > 20 || !PROFILE_FIELD_RE.test(profile) || profile.length > 50) {
+    req.flash('Invalid role or profile name', 'danger');
     return res.redirect(routes['settings.index']);
   }
   await query(
@@ -570,7 +653,7 @@ route(['post'], 'settings.add_role_profile', '/settings/role-profile/add', admin
   res.redirect(routes['settings.index']);
 });
 
-route(['get'], 'settings.init_profiles', '/settings/init-profiles', adminRequired, async (req, res) => {
+route(['post'], 'settings.init_profiles', '/settings/init-profiles', adminRequired, async (req, res) => {
   await query(
     `INSERT INTO role_profiles (role, profile_name, description) VALUES
        ('admin', 'admin', 'Administrator access'), ('guru', 'guru', 'Teacher hotspot access'),
@@ -581,7 +664,7 @@ route(['get'], 'settings.init_profiles', '/settings/init-profiles', adminRequire
   res.redirect(routes['settings.index']);
 });
 
-route(['get'], 'settings.delete_role_profile', '/settings/role-profile/delete/:id', adminRequired, async (req, res, next) => {
+route(['post'], 'settings.delete_role_profile', '/settings/role-profile/delete/:id', adminRequired, async (req, res, next) => {
   const id = parseInt(req.params.id, 10);
   const deleted = Number.isInteger(id) && (await one('DELETE FROM role_profiles WHERE id = $1 RETURNING role', [id]));
   if (!deleted) return next(); // 404

@@ -13,6 +13,7 @@
                 </h3>
             </div>
             <form method="POST">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <div class="card-body">
                     <div class="alert bg-info-lt" role="alert">
                         <i class="ti ti-info-circle me-2"></i>
@@ -58,14 +59,17 @@
                         <i class="ti ti-x me-1"></i>Cancel
                     </a>
                     {% if current_mac %}
-                    <a href="{{ url_for('users.unbind_mac', username=username) }}"
+                    <button type="submit" form="unbind-mac-form"
                        class="btn btn-outline-danger ms-auto"
-                       onclick="return confirm('Remove MAC binding from {{ username }}?')">
+                       data-confirm="Remove MAC binding from {{ username }}?">
                         <i class="ti ti-unlink me-1"></i>Unbind
-                    </a>
+                    </button>
                     {% endif %}
                 </div>
             </form>
+            {% if current_mac %}
+            <form id="unbind-mac-form" method="POST" action="{{ url_for('users.unbind_mac', username=username) }}" hidden><input type="hidden" name="_csrf" value="{{ csrf_token }}"></form>
+            {% endif %}
         </div>
     </div>
 </div>

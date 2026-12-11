@@ -63,7 +63,9 @@ export async function studentTimeControl(now = new Date()) {
       for (const s of await mt.getActiveSessions()) {
         if (!siswaNames.has(String(s.user))) continue;
         const [ok] = await mt.disconnectSession(s['.id']);
-        if (ok) result.disconnected += 1;
+        if (!ok) continue;
+        await audit(null, 'update', String(s.user), 'Session disconnected: outside school hours');
+        result.disconnected += 1;
       }
     }
     return result;

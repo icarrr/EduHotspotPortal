@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto';
 import { RouterOSAPI } from 'node-routeros';
 import { getSettings } from './db.js';
 
@@ -7,32 +8,54 @@ const normalize = (row) =>
   Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v === 'true' ? true : v === 'false' ? false : v]));
 
 const errMsg = (e) => String(e?.message || e);
+const IS_PROD = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
+
+// TLS options for API-SSL. With a pinned certificate (PEM of the router's own certificate, usually
+// self-signed) the chain is trusted only through that certificate and the peer must have exactly
+// its SHA-256 fingerprint; the hostname is not checked because the pin is stricter. Without a pin,
+// Node's default public CA store + hostname check applies (e.g. a Let's Encrypt cert on the router).
+// Never rejectUnauthorized:false. Throws on an invalid PEM.
+export function tlsOptions(pem) {
+  if (!pem) return {};
+  const pinned = new X509Certificate(pem).fingerprint256;
+  return {
+    ca: pem,
+    checkServerIdentity: (_host, cert) =>
+      cert.fingerprint256 === pinned ? undefined : new Error('Router certificate fingerprint mismatch'),
+  };
+}
 
 export class MikroTikClient {
   conn = null;
 
   async loadSettings() {
     const s = await getSettings();
+    this.useSsl = s.mikrotik_use_ssl === 'true';
     this.host = s.mikrotik_host || '192.168.1.1';
-    this.port = parseInt(s.mikrotik_port || '8728', 10);
+    this.port = parseInt(s.mikrotik_port || (this.useSsl ? '8729' : '8728'), 10);
     this.username = s.mikrotik_user || 'apiuser';
     this.password = s.mikrotik_password || '';
-    this.useSsl = s.mikrotik_use_ssl === 'true';
+    this.tlsCert = s.mikrotik_tls_cert || '';
   }
 
   async connect() {
     if (this.conn) return true;
     await this.loadSettings();
-    const conn = new RouterOSAPI({
-      host: this.host,
-      port: this.port,
-      user: this.username,
-      password: this.password,
-      timeout: 5,
-      ...(this.useSsl ? { tls: {} } : {}),
-    });
-    conn.on('error', (e) => console.error('MikroTik socket error:', errMsg(e))); // unhandled 'error' would crash the function
+    if (IS_PROD && !this.useSsl) {
+      // Vercel reaches the router over the internet: never send the API login in plaintext.
+      console.error('MikroTik connection refused: enable API-SSL (mikrotik_use_ssl) in production');
+      return false;
+    }
     try {
+      const conn = new RouterOSAPI({
+        host: this.host,
+        port: this.port,
+        user: this.username,
+        password: this.password,
+        timeout: 5,
+        ...(this.useSsl ? { tls: tlsOptions(this.tlsCert) } : {}),
+      });
+      conn.on('error', (e) => console.error('MikroTik socket error:', errMsg(e))); // unhandled 'error' would crash the function
       await conn.connect();
       this.conn = conn;
       return true;

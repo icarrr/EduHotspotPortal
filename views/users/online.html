@@ -11,7 +11,7 @@
             <span class="badge bg-success ms-2">{{ sessions|length }} active</span>
         </h3>
         <div class="card-tools">
-            <button class="btn btn-sm btn-outline-primary" onclick="location.reload()">
+            <button class="btn btn-sm btn-outline-primary" type="button" data-reload>
                 <i class="ti ti-refresh me-1"></i>Refresh
             </button>
         </div>
@@ -68,11 +68,13 @@
                         </td>
                         <td>
                             {% if session.logged_in %}
-                            <a href="{{ url_for('users.disconnect', session_id=session['.id']) }}"
-                               class="btn btn-sm btn-outline-danger"
-                               onclick="return confirm('Disconnect {{ session.user }}?')">
-                                <i class="ti ti-logout me-1"></i>Disconnect
-                            </a>
+                            <form method="POST" action="{{ url_for('users.disconnect', session_id=session['.id']) }}" class="d-inline">
+                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                <button type="submit" class="btn btn-sm btn-outline-danger"
+                                   data-confirm="Disconnect {{ session.user }}?">
+                                    <i class="ti ti-logout me-1"></i>Disconnect
+                                </button>
+                            </form>
                             {% else %}
                             <span class="text-muted">-</span>
                             {% endif %}

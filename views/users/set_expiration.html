@@ -13,6 +13,7 @@
                 </h3>
             </div>
             <form method="POST">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <div class="card-body">
                     <div class="alert bg-warning-lt" role="alert">
                         <i class="ti ti-alert-triangle me-2"></i>

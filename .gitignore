@@ -11,22 +11,9 @@
 credentials.json
 service-account.json
 
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
-ENV/
+# Old Flask SQLite data, kept until instance/ is deleted
 instance/
 *.sqlite
-migrations/versions/*
-!migrations/versions/.gitkeep
-adminlte/
-app/static/adminlte/
-static/adminlte/
-adminlte.zip
 
 # Node / Vercel
 node_modules/
@@ -34,3 +21,4 @@ node_modules/
 .vercel
 .env*
 !.env.example
+.task*/
